@@ -25,9 +25,10 @@ There are multiple versions available please check which one for your Quarkus re
 | ![2.0.x](https://img.shields.io/maven-central/v/io.quarkiverse.tika/quarkus-tika?versionPrefix=2.0&color=cyan) | [![Quarkus](https://img.shields.io/badge/Quarkus-3.15+-purple.svg)](https://github.com/quarkusio/quarkus/releases/tag/3.15.0) | [![Tika](https://img.shields.io/badge/Tika-2.9.2-orange.svg)](https://tika.apache.org/2.9.2/) |
 | ![2.1.x](https://img.shields.io/maven-central/v/io.quarkiverse.tika/quarkus-tika?versionPrefix=2.1&color=cyan) | [![Quarkus](https://img.shields.io/badge/Quarkus-3.18+-purple.svg)](https://github.com/quarkusio/quarkus/releases/tag/3.18.0) | [![Tika](https://img.shields.io/badge/Tika-3.1.0-orange.svg)](https://tika.apache.org/3.1.0/) |
 | ![2.3.x](https://img.shields.io/maven-central/v/io.quarkiverse.tika/quarkus-tika?versionPrefix=2.3&color=cyan) | [![Quarkus](https://img.shields.io/badge/Quarkus-3.27+-purple.svg)](https://github.com/quarkusio/quarkus/releases/tag/3.27.0) | [![Tika](https://img.shields.io/badge/Tika-3.3.2-orange.svg)](https://tika.apache.org/3.3.2/) |
-| ![latest](https://img.shields.io/maven-central/v/io.quarkiverse.tika/quarkus-tika?versionPrefix=4&color=cyan) | [![Quarkus](https://img.shields.io/badge/Quarkus-4.0.0+-purple.svg)](https://github.com/quarkusio/quarkus/releases/tag/4.0.0) | [![Tika](https://img.shields.io/badge/Tika-3.3.2-orange.svg)](https://tika.apache.org/3.3.2/) |
+| ![4.0.x](https://img.shields.io/maven-central/v/io.quarkiverse.tika/quarkus-tika?versionPrefix=4.0&color=cyan) | [![Quarkus](https://img.shields.io/badge/Quarkus-4.0.0+-purple.svg)](https://github.com/quarkusio/quarkus/releases/tag/4.0.0) | [![Tika](https://img.shields.io/badge/Tika-3.3.2-orange.svg)](https://tika.apache.org/3.3.2/) |
+| ![4.1.x](https://img.shields.io/badge/4.1.x-upcoming-lightgrey.svg) | [![Quarkus](https://img.shields.io/badge/Quarkus-4.0.0+-purple.svg)](https://github.com/quarkusio/quarkus/releases/tag/4.0.0) | [![Tika](https://img.shields.io/badge/Tika-4.3.0-orange.svg)](https://tika.apache.org/4.3.0/) |
 
-4.x targets Quarkus 4 and requires JDK 21. If you are still on Quarkus 3, stay on 2.3.x, which is maintained from the `2.x` branch.
+4.x targets Quarkus 4 and requires JDK 21. 4.1.x upgrades to Apache Tika 4, which replaces the XML configuration (`tika-config.xml`) with JSON configuration (`tika-config.json`). If you are still on Quarkus 3, stay on 2.3.x, which is maintained from the `2.x` branch.
 
 
 ## Docker
