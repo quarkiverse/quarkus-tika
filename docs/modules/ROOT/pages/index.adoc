@@ -243,6 +243,61 @@ Hello Quarkus
 You can build a native executable with the usual command `./mvnw package -Dnative`.
 Running it is as simple as executing `./target/tika-quickstart-1.0.0-SNAPSHOT-runner`.
 
+== Configuring the parsers
+
+By default every parser available in the supported Tika modules is loaded.
+Use `quarkus.tika.parsers` to load only the parsers you need, which reduces the memory used and the native executable size,
+and `quarkus.tika.parser-options` to configure them:
+
+[source,properties]
+----
+quarkus.tika.parsers=pdf,odf
+quarkus.tika.parser-options.pdf.sort-by-position=true
+quarkus.tika.parser-options.pdf.max-main-memory-bytes=1048576
+----
+
+The option names are the kebab-case form of the parser configuration properties, for example `sort-by-position` sets
+the `sortByPosition` property of the PDF parser. Unknown options fail the build.
+
+=== Using a Tika JSON configuration file
+
+Alternatively, point `quarkus.tika.tika-config-path` to a Tika JSON configuration file in your
+application resources, for example `src/main/resources/tika-config.json`:
+
+[source,properties]
+----
+quarkus.tika.tika-config-path=tika-config.json
+----
+
+[source,json]
+----
+{
+  "parsers": [
+    {
+      "pdf-parser": {
+        "_mime-include": ["application/pdf"],
+        "sortByPosition": true
+      }
+    }
+  ],
+  "parse-context": {
+    "embedded-limits": {
+      "maxDepth": 10
+    }
+  }
+}
+----
+
+Tika 4 refers to the parsers by their registered component names, such as `pdf-parser`, rather than by class names.
+If the file has a `parse-context` section then every document is parsed with a `ParseContext` built from it.
+
+=== Migrating from the Tika 3 XML configuration
+
+Apache Tika 4 no longer supports the XML configuration, so a `tika-config.xml` file must be converted to JSON and
+`quarkus.tika.tika-config-path` updated, the application fails to start otherwise.
+
+Note that Tika 4 also renamed many metadata keys, for example `X-TIKA:Parsed-By` is now `tk:parsed-by`.
+
 == Configuration Reference
 
 include::includes/quarkus-tika.adoc[]

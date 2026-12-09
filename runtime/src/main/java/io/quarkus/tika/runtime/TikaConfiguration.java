@@ -15,7 +15,11 @@ import io.smallrye.config.WithDefault;
 @ConfigRoot(phase = ConfigPhase.BUILD_AND_RUN_TIME_FIXED)
 public interface TikaConfiguration {
     /**
-     * The resource path within the application artifact to the {@code tika-config.xml} file.
+     * The resource path within the application artifact to the Tika JSON configuration file,
+     * for example {@code tika-config.json}.
+     * <p>
+     * Apache Tika 4 no longer supports the XML configuration: a {@code tika-config.xml} file must be
+     * converted to JSON.
      */
     Optional<String> tikaConfigPath();
 
@@ -24,7 +28,7 @@ public interface TikaConfiguration {
      * <p>
      * Most of the document formats recognized by Apache Tika are supported by default but it affects
      * the application memory and native executable sizes. One can list only the required parsers in
-     * {@code tika-config.xml} to minimize a number of parsers loaded into the memory, but using this
+     * {@code tika-config.json} to minimize a number of parsers loaded into the memory, but using this
      * property is recommended to achieve both optimizations.
      * <p>
      * Either the abbreviated or full parser class names can be used.

@@ -70,7 +70,7 @@ public class TikaParserTest {
                 .post("/parse/metadata")
                 .then()
                 .statusCode(200)
-                .body(containsString("X-TIKA:Parsed-By"));
+                .body(containsString("tk:parsed-by"));
 
     }
 }
