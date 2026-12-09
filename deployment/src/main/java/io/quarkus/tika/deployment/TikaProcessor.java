@@ -1,6 +1,10 @@
 package io.quarkus.tika.deployment;
 
-import java.lang.reflect.Method;
+import java.io.ByteArrayInputStream;
+import java.lang.reflect.Constructor;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedList;
@@ -9,13 +13,23 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import org.apache.tika.config.JsonConfig;
+import org.apache.tika.config.loader.ComponentRegistry;
+import org.apache.tika.config.loader.TikaJsonConfig;
+import org.apache.tika.config.loader.TikaLoader;
 import org.apache.tika.detect.Detector;
 import org.apache.tika.detect.EncodingDetector;
 import org.apache.tika.parser.Parser;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import io.quarkus.arc.deployment.AdditionalBeanBuildItem;
 import io.quarkus.arc.deployment.BeanContainerBuildItem;
@@ -26,6 +40,8 @@ import io.quarkus.deployment.annotations.Record;
 import io.quarkus.deployment.builditem.FeatureBuildItem;
 import io.quarkus.deployment.builditem.NativeImageEnableAllCharsetsBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.NativeImageResourceBuildItem;
+import io.quarkus.deployment.builditem.nativeimage.NativeImageResourcePatternsBuildItem;
+import io.quarkus.deployment.builditem.nativeimage.ReflectiveClassBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.ServiceProviderBuildItem;
 import io.quarkus.deployment.util.ServiceUtil;
 import io.quarkus.tika.TikaParseException;
@@ -45,6 +61,16 @@ public class TikaProcessor {
             "org.apache.tika.parser.mail.RFC822Parser",
             "org.apache.tika.parser.pkg.CompressorParser",
             "org.apache.tika.parser.geo.topic.GeoParser");
+
+    /**
+     * The marker which makes Tika load all the parsers available via SPI, see
+     * {@link #generateTikaJsonConfiguration(Map, boolean)}
+     */
+    private static final String DEFAULT_PARSER = "default-parser";
+
+    private static final Pattern NUMBER = Pattern.compile("-?\\d+(\\.\\d+)?");
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private static final Map<String, String> PARSER_ABBREVIATIONS = Map.of(
             "pdf", "org.apache.tika.parser.pdf.PDFParser",
@@ -74,6 +100,15 @@ public class TikaProcessor {
         resource.produce(new NativeImageResourceBuildItem("org/apache/tika/parser/external/tika-external-parsers.xml"));
     }
 
+    /**
+     * Tika 4 resolves the component names used in the JSON configuration with the
+     * META-INF/tika/*.idx files of every module
+     */
+    @BuildStep
+    NativeImageResourcePatternsBuildItem registerTikaComponentIndexes() {
+        return NativeImageResourcePatternsBuildItem.builder().includeGlob("META-INF/tika/*.idx").build();
+    }
+
     @BuildStep
     public void registerTikaParsersResources(BuildProducer<NativeImageResourceBuildItem> resource) {
         resource.produce(new NativeImageResourceBuildItem("org/apache/tika/parser/pdf/PDFParser.properties"));
@@ -82,19 +117,26 @@ public class TikaProcessor {
     @BuildStep
     @Record(ExecutionTime.STATIC_INIT)
     void initializeTikaParser(BeanContainerBuildItem beanContainer, TikaRecorder recorder,
-            BuildProducer<ServiceProviderBuildItem> serviceProvider, TikaConfiguration configuration)
+            BuildProducer<ServiceProviderBuildItem> serviceProvider,
+            BuildProducer<ReflectiveClassBuildItem> reflectiveClass, TikaConfiguration configuration)
             throws Exception {
         Map<String, List<TikaParserParameter>> parsers = getSupportedParserConfig(configuration.tikaConfigPath(),
                 configuration.parsers(),
                 configuration.parserOptions(), configuration.parser());
-        String tikaXmlConfiguration = generateTikaXmlConfiguration(parsers);
+        boolean allParsers = configuration.tikaConfigPath().isPresent() || configuration.parsers().isEmpty();
+        String tikaJsonConfiguration = generateTikaJsonConfiguration(parsers, allParsers);
+        if (!allParsers) {
+            // Fail the build rather than the application start if the parsers or their options are invalid
+            validateTikaJsonConfiguration(tikaJsonConfiguration);
+        }
         serviceProvider.produce(new ServiceProviderBuildItem(Parser.class.getName(), parsers.keySet()));
+        registerParserConfigForReflection(parsers, reflectiveClass);
         serviceProvider
                 .produce(new ServiceProviderBuildItem(Detector.class.getName(), getProviderNames(Detector.class.getName())));
         serviceProvider.produce(new ServiceProviderBuildItem(EncodingDetector.class.getName(),
                 getProviderNames(EncodingDetector.class.getName())));
 
-        recorder.initTikaParser(beanContainer.getValue(), configuration, tikaXmlConfiguration);
+        recorder.initTikaParser(beanContainer.getValue(), configuration, tikaJsonConfiguration);
     }
 
     private static Set<String> getProviderNames(String serviceProviderName) throws Exception {
@@ -122,41 +164,121 @@ public class TikaProcessor {
         }
     }
 
-    private static String generateTikaXmlConfiguration(Map<String, List<TikaParserParameter>> parserConfig) {
-        StringBuilder tikaXmlConfigurationBuilder = new StringBuilder();
-        tikaXmlConfigurationBuilder.append("<properties>");
-        tikaXmlConfigurationBuilder.append("<parsers>");
-        for (Entry<String, List<TikaParserParameter>> parserEntry : parserConfig.entrySet()) {
-            tikaXmlConfigurationBuilder.append("<parser class=\"").append(parserEntry.getKey()).append("\">");
-            if (!parserEntry.getValue().isEmpty()) {
-                appendParserParameters(tikaXmlConfigurationBuilder, parserEntry.getValue());
+    /**
+     * Generates the Tika 4 JSON configuration, for example:
+     *
+     * <pre>
+     * {"parsers":[{"pdf-parser":{"sortByPosition":true}}]}
+     * </pre>
+     *
+     * Tika 4 only accepts the component names registered in the META-INF/tika/parsers.idx files,
+     * not the parser class names.
+     *
+     * If all the parsers are supported then the {@code default-parser} marker is used instead to load
+     * them via SPI, excluding the parsers which are not native ready.
+     */
+    public static String generateTikaJsonConfiguration(Map<String, List<TikaParserParameter>> parserConfig,
+            boolean allParsers) throws Exception {
+        Map<String, String> componentNames = getParserComponentNames();
+        ObjectNode root = MAPPER.createObjectNode();
+        ArrayNode parsersNode = root.putArray("parsers");
+        if (allParsers) {
+            Set<String> excluded = new TreeSet<>(getProviderNames(Parser.class.getName()));
+            excluded.removeAll(parserConfig.keySet());
+            ObjectNode defaultParser = parsersNode.addObject().putObject(DEFAULT_PARSER);
+            ArrayNode exclude = defaultParser.putArray("exclude");
+            excluded.stream().map(p -> getParserComponentName(p, componentNames)).forEach(exclude::add);
+        } else {
+            for (Entry<String, List<TikaParserParameter>> parserEntry : parserConfig.entrySet()) {
+                ObjectNode parserNode = parsersNode.addObject()
+                        .putObject(getParserComponentName(parserEntry.getKey(), componentNames));
+                for (TikaParserParameter param : parserEntry.getValue()) {
+                    putParameter(parserNode, param);
+                }
             }
-            tikaXmlConfigurationBuilder.append("</parser>");
         }
-        tikaXmlConfigurationBuilder.append("</parsers>");
-        tikaXmlConfigurationBuilder.append("</properties>");
-        return tikaXmlConfigurationBuilder.toString();
+        return MAPPER.writeValueAsString(root);
     }
 
-    private static void appendParserParameters(StringBuilder tikaXmlConfigurationBuilder,
-            List<TikaParserParameter> parserParams) {
-        tikaXmlConfigurationBuilder.append("<params>");
-        for (TikaParserParameter parserParam : parserParams) {
-            tikaXmlConfigurationBuilder.append("<param name=\"").append(parserParam.getName());
-            tikaXmlConfigurationBuilder.append("\" type=\"").append(parserParam.getType()).append("\">");
-            tikaXmlConfigurationBuilder.append(parserParam.getValue());
-            tikaXmlConfigurationBuilder.append("</param>");
+    // Parser class name to the component name, for example org.apache.tika.parser.pdf.PDFParser to pdf-parser
+    private static Map<String, String> getParserComponentNames() throws Exception {
+        ComponentRegistry registry = new ComponentRegistry("parsers", TikaProcessor.class.getClassLoader());
+        return registry.getAllComponents().entrySet().stream()
+                .collect(Collectors.toMap(e -> e.getValue().componentClass().getName(), Entry::getKey, (a, b) -> a));
+    }
+
+    private static String getParserComponentName(String parserClassName, Map<String, String> componentNames) {
+        String name = componentNames.get(parserClassName);
+        if (name == null) {
+            throw new TikaParseException("Parser " + parserClassName
+                    + " has no component name registered in META-INF/tika/parsers.idx");
         }
-        tikaXmlConfigurationBuilder.append("</params>");
+        return name;
+    }
+
+    // The configuration values are strings, Tika's strict ObjectMapper needs the JSON types
+    private static void putParameter(ObjectNode parserNode, TikaParserParameter param) {
+        String value = param.getValue().trim();
+        if ("true".equalsIgnoreCase(value) || "false".equalsIgnoreCase(value)) {
+            parserNode.put(param.getName(), Boolean.parseBoolean(value));
+        } else if (NUMBER.matcher(value).matches()) {
+            parserNode.set(param.getName(), parserNode.numberNode(new BigDecimal(value)));
+        } else {
+            parserNode.put(param.getName(), param.getValue());
+        }
+    }
+
+    /**
+     * Loads the configured parsers to report the unknown parsers and options at build time.
+     */
+    public static void validateTikaJsonConfiguration(String tikaJsonConfiguration) {
+        try {
+            TikaJsonConfig json = TikaJsonConfig.load(
+                    new ByteArrayInputStream(tikaJsonConfiguration.getBytes(StandardCharsets.UTF_8)));
+            TikaLoader.load(json, TikaProcessor.class.getClassLoader()).loadParsers();
+        } catch (Exception e) {
+            Throwable cause = e;
+            while (cause.getCause() != null && cause.getCause() != cause) {
+                cause = cause.getCause();
+            }
+            throw new TikaParseException("Invalid Tika parser configuration " + tikaJsonConfiguration + ": "
+                    + (cause == e ? e.getMessage() : e.getMessage() + ": " + cause.getMessage()), e);
+        }
+    }
+
+    /**
+     * Tika 4 parsers are configured with Jackson, either directly or with a config class
+     * accepted by one of their constructors, for example {@code PDFParser(PDFParserConfig)}.
+     */
+    private static void registerParserConfigForReflection(Map<String, List<TikaParserParameter>> parserConfig,
+            BuildProducer<ReflectiveClassBuildItem> reflectiveClass) {
+        List<String> classNames = new ArrayList<>();
+        for (Entry<String, List<TikaParserParameter>> parserEntry : parserConfig.entrySet()) {
+            if (parserEntry.getValue().isEmpty()) {
+                continue;
+            }
+            Class<?> parserClass = loadParserClass(parserEntry.getKey());
+            classNames.add(parserClass.getName());
+            for (Constructor<?> constructor : parserClass.getConstructors()) {
+                if (constructor.getParameterCount() == 1) {
+                    Class<?> paramType = constructor.getParameterTypes()[0];
+                    if (paramType != JsonConfig.class && paramType.getName().startsWith("org.apache.tika.")) {
+                        classNames.add(paramType.getName());
+                    }
+                }
+            }
+        }
+        if (!classNames.isEmpty()) {
+            reflectiveClass.produce(ReflectiveClassBuildItem.builder(classNames.toArray(new String[0]))
+                    .constructors().methods().fields().build());
+        }
     }
 
     private static List<TikaParserParameter> getParserConfig(String parserName, Map<String, String> parserParamMap) {
         List<TikaParserParameter> parserParams = new LinkedList<>();
         if (parserParamMap != null) {
             for (Map.Entry<String, String> entry : parserParamMap.entrySet()) {
-                String paramName = camelCase(entry.getKey());
-                String paramType = getParserParamType(parserName, paramName);
-                parserParams.add(new TikaParserParameter(paramName, entry.getValue(), paramType));
+                parserParams.add(new TikaParserParameter(camelCase(entry.getKey()), entry.getValue()));
             }
         }
         return parserParams;
@@ -195,9 +317,6 @@ public class TikaProcessor {
         return new String(chars);
     }
 
-    // TODO: Remove the reflection code below once TikaConfig becomes capable
-    // of loading the parameters without the type attribute: TIKA-2944
-
     private static Class<?> loadParserClass(String parserName) {
         try {
             return TikaProcessor.class.getClassLoader().loadClass(parserName);
@@ -207,46 +326,17 @@ public class TikaProcessor {
         }
     }
 
-    private static String getParserParamType(String parserName, String paramName) {
-        try {
-            Class<?> parserClass = loadParserClass(parserName);
-            Method[] methods = parserClass.getMethods();
-            String setterMethodName = "set" + capitalize(paramName);
-            String paramType;
-            for (Method method : methods) {
-                if (method.getName().equals(setterMethodName) && method.getParameterCount() == 1) {
-                    paramType = method.getParameterTypes()[0].getSimpleName().toLowerCase();
-                    if (paramType.equals(boolean.class.getSimpleName())) {
-                        // TikaConfig Param class does not recognize 'boolean', only 'bool'
-                        // This whole reflection code is temporary anyway
-                        paramType = "bool";
-                    }
-                    return paramType;
-                }
-            }
-        } catch (Throwable t) {
-            throw new TikaParseException(String.format("Parser %s has no %s property", parserName, paramName));
-        }
-        throw new TikaParseException(String.format("Parser %s has no %s property", parserName, paramName));
-    }
-
     public static class TikaParserParameter {
         private final String name;
         private final String value;
-        private final String type;
 
-        public TikaParserParameter(String name, String value, String type) {
+        public TikaParserParameter(String name, String value) {
             this.name = name;
             this.value = value;
-            this.type = type;
         }
 
         public String getName() {
             return name;
-        }
-
-        public String getType() {
-            return type;
         }
 
         public String getValue() {

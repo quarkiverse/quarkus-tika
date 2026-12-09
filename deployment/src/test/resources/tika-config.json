@@ -1,0 +1,15 @@
+{
+  "parsers": [
+    {
+      "pdf-parser": {
+        "_mime-include": ["application/pdf"],
+        "sortByPosition": true
+      }
+    }
+  ],
+  "parse-context": {
+    "embedded-limits": {
+      "maxDepth": 10
+    }
+  }
+}

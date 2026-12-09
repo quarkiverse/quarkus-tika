@@ -7,6 +7,8 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.tika.config.loader.TikaLoader;
+import org.apache.tika.exception.TikaConfigException;
 import org.apache.tika.io.TikaInputStream;
 import org.apache.tika.metadata.HttpHeaders;
 import org.apache.tika.metadata.TikaCoreProperties;
@@ -22,10 +24,22 @@ import org.xml.sax.helpers.DefaultHandler;
 public class TikaParser {
     private Parser parser;
     private boolean appendEmbeddedContent;
+    private TikaLoader loader;
 
     public TikaParser(Parser parser, boolean appendEmbeddedContent) {
+        this(parser, appendEmbeddedContent, null);
+    }
+
+    /**
+     * @param parser the Tika parser
+     * @param appendEmbeddedContent whether the embedded content is appended to the main document content
+     * @param loader the loader the parser was created by; if its JSON configuration has a
+     *        {@code parse-context} section, every parse starts from a ParseContext built from it
+     */
+    public TikaParser(Parser parser, boolean appendEmbeddedContent, TikaLoader loader) {
         this.parser = parser;
         this.appendEmbeddedContent = appendEmbeddedContent;
+        this.loader = loader != null && loader.getConfig().hasKey("parse-context") ? loader : null;
     }
 
     public TikaContent parse(InputStream stream) throws TikaParseException {
@@ -71,7 +85,7 @@ public class TikaParser {
     protected TikaContent parseStream(InputStream entityStream, String contentType, ContentHandler tikaHandler)
             throws TikaParseException {
         try {
-            ParseContext context = new ParseContext();
+            ParseContext context = createParseContext();
             // AutoDetectParser must be set in the context to enable the parsing of the embedded content
             Parser contextParser = this.appendEmbeddedContent ? parser : ((RecursiveParserWrapper) parser).getWrappedParser();
             context.set(Parser.class, contextParser);
@@ -81,7 +95,7 @@ public class TikaParser {
                 tikaMetadata.set(HttpHeaders.CONTENT_TYPE, contentType);
             }
 
-            try (InputStream tikaStream = TikaInputStream.get(entityStream)) {
+            try (TikaInputStream tikaStream = TikaInputStream.get(entityStream)) {
                 parser.parse(tikaStream, tikaHandler, tikaMetadata, context);
                 if (this.appendEmbeddedContent) {
                     // the embedded content if any has already been appended to the main document content
@@ -113,6 +127,11 @@ public class TikaParser {
                     + (contentType == null ? "" : " for content-type: " + contentType);
             throw new TikaParseException(errorMessage, e);
         }
+    }
+
+    private ParseContext createParseContext() throws TikaConfigException {
+        // ParseContext is mutable, so a new one is needed for every parse
+        return loader == null ? new ParseContext() : loader.loadParseContext();
     }
 
     private ContentHandler validateContentHandler(ContentHandler contentHandler) {

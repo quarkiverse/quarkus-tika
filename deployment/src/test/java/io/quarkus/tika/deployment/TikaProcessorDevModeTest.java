@@ -18,7 +18,7 @@ public class TikaProcessorDevModeTest {
     static final QuarkusDevModeTest test = new QuarkusDevModeTest()
             .withApplicationRoot((jar) -> jar
                     .addClasses(testClasses)
-                    .addAsResource("tika-config.xml")
+                    .addAsResource("tika-config.json")
                     .addAsResource("application-dev-mode.properties", "application.properties"));
 
     @Test

@@ -37,6 +37,10 @@
         </dependency>
         <dependency>
             <groupId>org.apache.tika</groupId>
+            <artifactId>tika-serialization</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.tika</groupId>
             <artifactId>tika-parser-microsoft-module</artifactId>
         </dependency>
         <dependency>
